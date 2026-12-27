@@ -70,6 +70,10 @@ it before replacing IQ2_XXS if IQ2_XXS quality is insufficient.
   and serve Swift.
 - `STRATA_DRAFTING` defaults to `mtp` so the pre-seeded DMTP-5 drafter is
   used; `auto` never downloads a drafter.
+- `PRESET` defaults to `nemochonk`. The old Swift launch lives at
+  `state/strata/launch/docker.json`; Strata refuses to overwrite one model's
+  saved launch with another, so the new stack uses its own preset name and
+  keeps `docker` for rollback.
 - Vision defaults to `cpu` on the 32 GB card (no VRAM cost). Set `off` if
   image input is not needed.
 - The Swift pre-seed remains untouched on `/mnt/cistern/apps/strata/models`
@@ -103,6 +107,7 @@ Manual redeploy steps in Dockhand:
 2. Set the env panel to the values in `.env.example`:
    ```dotenv
    STRATA_IMAGE_TAG=0.2.44-rocm-gfx120x
+   PRESET=nemochonk
    STRATA_FAMILY=nemochonk
    STRATA_MODEL=IQ2_XXS
    STRATA_CONTEXT=131072
@@ -231,6 +236,7 @@ The Swift pre-seed on cistern, old `Strata-data` pack/MTP files, and the old
 
 ```dotenv
 STRATA_IMAGE_TAG=0.2.17-rocm-gfx120x
+PRESET=docker
 STRATA_FAMILY=swift
 STRATA_MODEL=IQ3_S
 STRATA_CONTEXT=262144

@@ -155,12 +155,18 @@ Update the local source of truth, then sync the same `compose.yaml` into the Doc
 
 Keep the `/models` mount, data mount, devices, render GID 107, port 27182, labels, API key handling, `stop_grace_period: 2m`, `memlock: -1`, `shm_size: 2g`, and network unchanged.
 
+The env panel also sets `PRESET=nemochonk` (compose default). The old Swift launch
+at `/data/state/strata/launch/docker.json` must stay untouched for rollback;
+using the same `docker` preset for NemoChonk is refused with code 6 because the
+two models resolve to the same profile name.
+
 ### Dockhand env panel (`.env.dockhand` via UI, not direct edit)
 
 Set/replace:
 
 ```dotenv
 STRATA_IMAGE_TAG=0.2.44-rocm-gfx120x
+PRESET=nemochonk
 STRATA_FAMILY=nemochonk
 STRATA_MODEL=IQ2_XXS
 STRATA_CONTEXT=131072
@@ -257,6 +263,7 @@ The old model shards remain untouched on `cistern`; old `packs`/`mtp` remain und
 1. Stop/recreate the stack in Dockhand with:
    ```dotenv
    STRATA_IMAGE_TAG=0.2.17-rocm-gfx120x
+   PRESET=docker
    STRATA_FAMILY=swift
    STRATA_MODEL=IQ3_S
    STRATA_CONTEXT=262144
@@ -290,6 +297,7 @@ After 1–2 weeks stable on IQ2_XXS:
 | **`STRATA_MODEL_PATH` default** | Repo compose default is now `/models/nemochonk-iq2_xxs`; set the Dockhand env explicitly to the same path. Do not leave the old Swift path. |
 | **DMTP-5 shard** | `DRAFTING=auto` never downloads; `DRAFTING=mtp` uses the pre-seeded shard. |
 | **KV format** | NemoChonk takes `bf16`, `q8_0` or `q4_0`; `int8` is ignored. Config uses `bf16`. |
+| **Preset name collision** | Old Swift launch is `docker`; use `PRESET=nemochonk` (repo default) so the new model gets its own launch file and the Swift preset stays for rollback. |
 | **Context mismatch** | Strata 131072 vs Hermes 262144 would cause Hermes to send oversized requests. Update Hermes context_length. |
 | **Image label vs engine** | `com.strata.engine` on the image is 0.1.94 (main engine); NemoChonk shape engine should be 0.1.96. Verify inside the container rather than trusting the image label alone. |
 | **TrueNAS 26.0.0-BETA.3** | Leave the OS alone during this change; kernel 6.18 is the known working gfx1201 baseline. |

@@ -69,6 +69,9 @@ services:
       - "${STRATA_MODELS_PATH:?STRATA_MODELS_PATH must be set}:/models:ro"
     environment:
       TZ: ${TZ:-Asia/Shanghai}
+      # Separate preset name so the old Swift docker.json stays intact for
+      # rollback and the new model does not collide with it.
+      PRESET: ${PRESET:-nemochonk}
       FAMILY: ${STRATA_FAMILY:-nemochonk}
       MODEL: ${STRATA_MODEL:-IQ2_XXS}
       # 131072 is the starting window. 64K is the measured release context;
