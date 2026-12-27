@@ -1,5 +1,5 @@
-# Hermes, the Nous Research personal-agent gateway on the Strata Swift 1.5
-# endpoint.
+# Hermes, the Nous Research personal-agent gateway on the Strata NemoChonk
+# IQ2_XXS endpoint.
 #
 # Stock image, no local Dockerfile: the official nousresearch/hermes-agent,
 # pinned by digest. The gateway is s6-supervised. A single /opt/data volume
@@ -10,7 +10,7 @@
 # /opt/data. This compose file only wires the deployment.
 #
 # The gateway reaches Strata container-to-container over the external proxy
-# network (http://strata:8080/v1), not through Caddy or DNS. Strata 0.2.17
+# network (http://strata:8080/v1), not through Caddy or DNS. Strata 0.2.44
 # requires the API key on every /v1 request. Enter the same STRATA_API_KEY in
 # the app's model setup. The key is stored in /opt/data/.env.
 #

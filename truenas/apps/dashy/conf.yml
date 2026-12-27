@@ -105,7 +105,7 @@ sections:
         url: http://192.168.20.11:8188
         icon: sh-comfyui
       - title: Strata
-        description: Strata LLM generalist (Qwen3.8-Flash-Next Swift IQ3_XXS, 256K) via Caddy
+        description: Strata LLM generalist (Mistral 5 Nano NemoChonk IQ2_XXS, 128K) via Caddy
         url: https://strata.absurdlab.dev
         icon: mdi-brain
       - title: Strata Direct

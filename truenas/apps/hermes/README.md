@@ -14,7 +14,7 @@ configuration store. This repo carries only the deployment wiring.
 | | |
 |---|---|
 | Image | `nousresearch/hermes-agent:rc.15-v0.21.7-amd64@sha256:3140cc382d3f…` (v0.21.7) |
-| Model | Strata `swift-1.5-iq3_s` (Swift 1.5 IQ3_S), 262144 context, vision, API key |
+| Model | Strata `nemochonk-gsq-rco-iq2_xxs` (NemoChonk IQ2_XXS), 131072 context, vision, API key |
 | Channel | Email (IMAP/SMTP, iCloud app-specific password) |
 | Admin | operator only (family added later) |
 | Ports | 9119 dashboard (Caddy `hermes.absurdlab.dev`), 8642 API (LAN, keyed) |
@@ -22,11 +22,11 @@ configuration store. This repo carries only the deployment wiring.
 
 ## 1. Prerequisites
 
-- Strata 0.2.17 is deployed and its `STRATA_API_KEY` is set. Every `/v1`
+- Strata 0.2.44 is deployed and its `STRATA_API_KEY` is set. Every `/v1`
   request needs that key. Hermes reaches Strata container-to-container at
   `http://strata:8080/v1` over the external `proxy` network.
-- Strata serves the model as `swift-1.5-iq3_s` at 262144 context with vision.
-  Confirm on the host:
+- Strata serves the model as `nemochonk-gsq-rco-iq2_xxs` at 131072 context
+  with vision. Confirm on the host:
 
   ```sh
   curl -s -H "Authorization: Bearer $STRATA_API_KEY" \
@@ -104,12 +104,12 @@ Register the Strata endpoint in the dashboard. No container command is needed.
 
    ```yaml
    model:
-     default: "swift-1.5-iq3_s"
+     default: "nemochonk-gsq-rco-iq2_xxs"
      provider: "custom"
      base_url: "http://strata:8080/v1"
      api_key: "${HERMES_CUSTOM_STRATA_8080_API_KEY}"
      api_mode: "chat_completions"
-     context_length: 262144
+     context_length: 131072
      supports_vision: true
    ```
 
@@ -172,7 +172,7 @@ docker logs hermes 2>&1 | tail -40
 
 # Dashboard reachable and auth gate on (expect a login)
 #   https://hermes.absurdlab.dev
-# The Models page shows "custom · swift-1.5-iq3_s".
+# The Models page shows "custom · nemochonk-gsq-rco-iq2_xxs".
 
 # API server keyed (expect 401 without the key)
 curl -s -o /dev/null -w '%{http_code}\n' http://192.168.20.11:8642/v1/models

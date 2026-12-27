@@ -1,293 +1,255 @@
 # Strata deployment runbook
 
-One Strata endpoint on the TrueNAS box, now on Strata 0.2.17 (engine 0.1.63) with the published
-`ghcr.io/niko1221/strata:0.2.17-rocm-gfx120x` image. It serves the abliterated Swift 1.5 IQ3_S (SC117) at
-262144 context on one Radeon AI PRO R9700 (RDNA4, gfx1201) in Docker. The engine ships in the image and the model shards are pre-seeded on the Optane, so the first
-start downloads only the MTP drafter. All inference state lives in the 251 GiB of RAM.
+One Strata endpoint on the TrueNAS box, now targeting **Strata 0.2.44** with the
+published `ghcr.io/niko1221/strata:0.2.44-rocm-gfx120x` image. It serves
+**Mistral 5 Nano / NemoChonk-Nano-95B-A7B at `GSQ-RCO-IQ2_XXS`** at **131072**
+context on one Radeon AI PRO R9700 (RDNA4, gfx1201) in Docker. The model
+downloads into `/data/Strata-data` on puddle; the 128 GB of host RAM is no
+longer needed to hold experts, because IQ2_XXS is 100% VRAM-resident.
+
+**Preflight status (2026-12-27):** image `0.2.44-rocm-gfx120x` is pulled on the
+box (digest `sha256:cac4d1f20af63aca2fe333fffe33a0aaf78a425554ff4e1dc91c14c717507014`),
+and the image contains `strata-nemochonk` **0.1.96** for `gfx1200/gfx1201`
+(`rocm7.14.1`). The running container is still **0.2.17 / Swift 1.5 IQ3_S**
+until the stack is manually redeployed in Dockhand.
 
 | | |
 |---|---|
-| Model | Swift 1.5 IQ3_S, abliterated (SC117) |
-| Context | 262144 |
+| Model | Mistral 5 Nano / `NemoChonk-Nano-95B-A7B` (Preview) |
+| Quant | `GSQ-RCO-IQ2_XXS` (26.21 GiB, 95.8% base quality) |
+| Context | 131072 (start; 64K is the measured release context) |
 | KV | int8 |
-| Vision | on |
-| RAM | 251 GiB, no container cap |
-| Image | ghcr.io/niko1221/strata:0.2.17-rocm-gfx120x |
-| Engine | 0.1.63 |
-| API key | mandatory |
-| Auto-start | yes (restart: unless-stopped) |
+| Vision | cpu (no VRAM) |
+| Drafting | DMTP-5 (`STRATA_DRAFTING=mtp` on first start) |
+| Image | `ghcr.io/niko1221/strata:0.2.44-rocm-gfx120x` |
+| Engines | main `strata` 0.1.94; `strata-nemochonk` 0.1.96 |
+| API key | mandatory, unchanged |
+| Auto-start | yes (`restart: unless-stopped`) |
+| Host port | `192.168.20.11:27182 -> 8080` |
 
-The deployed build is the uncensored SC117 abliteration of the same Swift 1.5 GSQ-RCO IQ3_S, so the model
-choice below is unchanged and the two builds are interchangeable through `STRATA_MODEL_PATH`.
+## Why NemoChonk IQ2_XXS
 
-Swift 1.5 is kept over the base model because it thinks shorter, which suits the generalist plus
-execution-only coding delegation role. IQ3_S is the quality tier. Upstream calls it "best; matches the
-full model on the published tests". The 251 GiB of RAM removed the old memory ceiling. It did not remove
-the decode bottleneck, which is the 32 GB VRAM expert cache and the CPU. The upstream
-[DOCKER.md](https://github.com/Niko1221/Strata/blob/v0.2.17/docs/DOCKER.md) covers the settings and
-[MODELS.md](https://github.com/Niko1221/Strata/blob/v0.2.17/docs/MODELS.md) covers the tiers.
+NemoChonk is a 95.2B-total / 6.7B-active MoE with 1M native context, tool
+calling and vision. IQ2_XXS is the build that fits the full model on the 32 GB
+card:
 
-## Upgrade from 0.1.41
+| On R9700 32 GB | IQ2_XXS | IQ3_S (quality fallback) |
+| --- | ---: | ---: |
+| Size | 26.21 GiB | 37.22 GiB |
+| Base quality | 95.8% | 99.9% |
+| VRAM residency | **100%, 0 expert misses** | 98.5% cache hit @ 64K |
+| Short decode T=1.0 | **144–174 tok/s** | 126–177 tok/s |
+| T=1.0 @ 60K | **139 tok/s** | 118 tok/s |
+| Drafted T=0 | **153–196 tok/s** | 141–177 tok/s |
+| Prompt reading | **3,117 tok/s** | 2,579–2,722 tok/s |
 
-This is a stack rewrite, not a ref bump. The 0.2.x image is prebuilt from the release engine package and
-starts through `strata launch`. Nothing compiles at deploy. The old repo Dockerfile is deleted. The old
-hand-built `strata-hip:local` image and the IQ3_XXS shards are still on the box for rollback.
+The previous abliterated Swift 1.5 IQ3_S stack measured roughly **68–98 tok/s**
+(typical ~75–87) on this box with ~90% expert-cache hits. IQ2_XXS trades the
+last quality points for full VRAM residency, faster prompt reading and a
+steady >100 tok/s target. IQ3_S remains the fallback if fuzzy media queries
+need more quality; it needs the RAM expert spill and is slower.
 
-The /data layout changed. `/data/Strata-data` holds the model files and the prepared pack. `/data/state`
-holds presets, tuning and the key. `/data/install` holds run settings and logs. `/data/home` is new. On
-first start the old `/data/models`, `/data/packs` and `/data/mtp` are moved into `/data/Strata-data`. The
-old `/data/config` is not read.
+`GSQ-RCO-IQ2_S` (31.71 GiB, 98.7%) is between them and is marked "Balanced" by
+Strata, but has no R9700 measurement in the reviewed release tables. Validate
+it before replacing IQ2_XXS if IQ2_XXS quality is insufficient.
 
-The API key is now mandatory on a non-loopback bind. The old `STRATA_ALLOWED_HOSTS` variable is gone. The
-old 64 GB container memory cap is removed on purpose. Upstream says the engine plans from host RAM and a
-cap must exceed the plan or the start is OOM-killed. The stack sets `stop_grace_period: 2m`, unlimited
-`memlock`, `shm_size: 2g`, host port 27182, container port 8080, and the external `proxy` network.
+## What changed from 0.2.17 / Swift
 
-### Dockhand steps
+- Image bumped from `0.2.17-rocm-gfx120x` to `0.2.44-rocm-gfx120x`. No local
+  compile; the image bundles the model shape engines.
+- Default family/model changed from `swift` / `IQ3_S` to `nemochonk` / `IQ2_XXS`.
+- Context starts at **131072** instead of 262144. Raise it only after
+  validating VRAM headroom; Hermes `context_length` must match.
+- `STRATA_MODEL_PATH` default is now empty. The previous compose default
+  (`/models/sc117-swift-IQ3_S`) would silently override the new family/model
+  and serve Swift.
+- `STRATA_DRAFTING` defaults to `mtp` so the DMTP-5 drafter is downloaded on
+  the first start. `auto` never downloads a drafter.
+- Vision defaults to `cpu` on the 32 GB card (no VRAM cost). Set `off` if
+  image input is not needed.
+- The Swift pre-seed remains untouched on `/mnt/cistern/apps/strata/models`
+  for rollback. The `/models` mount stays in compose for that purpose.
 
-1. Pull the stack source so the new `compose.yaml` is used.
-2. Set the env panel values. `STRATA_API_KEY` is required (`openssl rand -hex 24`). `STRATA_MODEL=IQ3_S`.
-   The rest are already present or defaulted. Keep the key-icon toggle OFF so the key is a plain env var.
-3. Deploy.
-4. Watch `docker logs -f strata`. Expect the MTP drafter download (5.2 GB, about 8 min at the measured
-   11 MB/s) and then the model load from the Optane, about 10 to 15 min in total on the first start.
-5. Verify with the commands in the Verify section.
+## Preflight and Dockhand deployment
 
-### Rollback
+The image pull and image verification were automated on 2026-12-27:
 
-The old image `strata-hip:local` is still on the box, and the IQ3_XXS shards are archived at
-`/mnt/puddle/apps/strata/models-archive/swift-IQ3_XXS` because the Optane was needed for the abliterated
-pre-seed. To go back to the old engine, copy them to `/mnt/cistern/apps/strata/models/swift-IQ3_XXS`, point
-the stack at the old image, and move the old packs and mtp back out of `/data/Strata-data`. The 0.1.x image
-reads `/data/models`, `/data/packs` and `/data/mtp`, not `/data/Strata-data`. To go back only to the censored
-Swift build, set `STRATA_MODEL_PATH=/models/swift-IQ3_S`; those shards stay on the Optane until the
-abliterated build is verified.
+```sh
+sudo docker pull ghcr.io/niko1221/strata:0.2.44-rocm-gfx120x
+sudo docker image inspect ghcr.io/niko1221/strata:0.2.44-rocm-gfx120x \
+  --format '{{.Id}} {{.Created}} {{.Size}}'
+sudo docker run --rm --entrypoint sh ghcr.io/niko1221/strata:0.2.44-rocm-gfx120x \
+  -c 'ls -1 /opt/strata/components/shapes/nemochonk/engine'
+# 0.1.96-linux-x86_64-hip-rx9070
+```
 
-### Measured on this box, 0.1.41, the comparison point
+Manual redeploy steps in Dockhand:
 
-Measured here, 2026-11-21, on v0.1.41, Swift 1.5 IQ3_XXS, 262144 context, KV int8, vision on, warm cache,
-one run per length, same repeated-text prompts. The 1K row includes first-request warm-up.
-
-| Prompt | Read | Prefill | Generated | Decode |
-| --- | ---: | ---: | ---: | ---: |
-| 1086 tokens | 8642 ms | 125.7 tok/s | 234 | 39.6 tok/s |
-| 8451 tokens | 9510 ms | 888.6 tok/s | 128 | 51.3 tok/s |
-| 34062 tokens | 22282 ms | 1528.7 tok/s | 64 | 53.7 tok/s |
-
-The expert cache held 15265 of 24576 slots, 99% hit (measured here).
-
-Strata 0.2.17 on this box was preflighted once on 2026-11-22, below. It is not benchmarked yet. Every
-upstream number in this file is labelled upstream-measured.
-
-### Preflight on this box, 2026-11-22
-
-Verification data, not a benchmark. Measured here, one run unless stated.
-
-- The stack came up: engine 0.1.63, model id `swift-1.5-iq3_s`, 262144 context, API key enforced, vision
-  reader on the card, shards read from `/models/swift-IQ3_S`, `/data` migrated to `Strata-data`, serving
-  about 2 minutes after start once the volume was prepared.
-- Start-log defaults: PLE table locked in RAM in 27.5 s, PCIe probe 14.3 GB/s giving pcie_frac 0.11,
-  expert cache 10178 slots in 19.31 GiB, `--batch 4` slot sessions taking 3.79 GiB of VRAM from that
-  cache, vision reader 956 MiB, fused int8 prompt kernels on, WMMA on.
-- The first two requests after load are settling artifacts (decode 8.8 and 5.5 tok/s). Do not benchmark
-  the first minute.
-- Settled, fresh prompts: 1086 tokens read at 296.1 tok/s with 29.4 tok/s decode; 8451 at 1517.1 with
-  28.9; 34062 at 1752.3 with 26.1.
-- Cache-warm repeats decoded at 84.3, 75.6 and 97.3 tok/s. Two fresh 512-token generations decoded at
-  51.8 and 25.0 tok/s. Decode is not stable in these short runs, so no decode claim is made here.
-
-Against the 0.1.41 table above, prefill is ahead at 8K (+71%) and 32K (+15%). Decode needs a sustained
-run after deploy. The first knob to test is `PARALLEL=1`, which gives the 3.79 GiB of batch-session VRAM
-back to the expert cache; `TUNE=quick` is the sanctioned tuning path.
-
-### 0.2.17 engine defaults on this card
-
-Upstream-measured or upstream-documented, from
-[AMD_HIP.md](https://github.com/Niko1221/Strata/blob/v0.2.17/docs/AMD_HIP.md) and
-[DETAILS.md](https://github.com/Niko1221/Strata/blob/v0.2.17/docs/DETAILS.md). On by default on gfx1201
-Linux: matrix-core prompt attention (`STRATA_HIP_WMMA`), fused IQ3 prompt experts (`STRATA_PF_FUSED`), the
-exact QSA scorer, 32K prefill chunks, pcie-frac 0.15, queue priming, and the n-gram table kept in RAM when
-RAM allows. Upstream measured the n-gram table in RAM at +22.5% on an 8K prompt on an R9700.
-
-Route tail skip is OFF by default because it changed answers. `STRATA_SET="STRATA_ROUTE_TAIL_SKIP=7"` opts
-back in at a quality cost.
-
-The published Linux rx9070 engine uses hipBLASLt 1.2.0 with no gfx1201 tuning table. Upstream measured 0 to
-3% for that version, so the old hand-built 1.2.2 table is not being reproduced yet. That is the one open
-performance question, settled by measurement.
-
-## Model choice
-
-Upstream-measured, from [MODELS.md](https://github.com/Niko1221/Strata/blob/v0.2.17/docs/MODELS.md).
-
-### ISTA-DASLab tiers
-
-| Size | RAM + VRAM | Quality |
-| --- | ---: | --- |
-| Q2_0 | 37.6 GB | fastest, good |
-| IQ2_XS | 39.2 GB | fast, better |
-| IQ3_XXS | 47.0 GB | slower, great |
-| IQ3_S | 54.8 GB | slowest, best; matches the full model on the published tests |
-
-IQ3_S is the pick. It holds about 50 GB of experts. It costs about 13% decode below IQ3_XXS, upstream-measured
-on an RTX 5070 at 61.6 to 53.3 tok/s. The 251 GiB of RAM removed the old memory ceiling but not the decode
-bottleneck. That bottleneck is the 32 GB VRAM expert cache and the CPU, and a bigger quant holds fewer
-experts in VRAM.
-
-Q8_0 now fits in RAM (~136 GB) but is slower and needs a 188 GB download, so it is not used.
-
-### Uncensored variant
-
-The deployed shards are the abliterated counterpart of the same model:
-[SC117/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF](https://huggingface.co/SC117/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF).
-It is the same Swift 1.5 GSQ-RCO IQ3_S with the refusal direction removed from 144 residual-writing tensors
-across all 48 layers, and the other 1,080 tensors are byte-identical to upstream. The repo's own measurements
-say Swift's reasoning efficiency survives and the ablation costs about 2% decode on IQ2_XS. Strata sees an
-ordinary GSQ-RCO pack, so no patched engine is needed.
-
-Two Swift-specific traps from that repo apply. `--ple-gguf` must point at shard 1 because Swift keeps the PLE
-table there, and the run config already does. The native pack must be rebuilt for the abliterated tensor
-offsets, so delete `/data/Strata-data/packs/swift-iq3_s` before the first start with the new shards and let
-setup rebuild it.
-
-The start log reports the shard size and SHA-256 difference from the official Swift 1.5 files and uses them
-anyway, because the own-file path accepts a complete GGUF as another version or fine-tune. That warning is
-expected. Set `STRATA_MODEL_PATH=/models/swift-IQ3_S` and delete the pack again to switch back to the
-censored build.
-
-License: the Swift Open License v1.0 and the Qwen Community License carry over. This is an independent
-community build, not affiliated with UkisAI or Strata.
-
-### Unsloth 4 to 8 bit tiers
-
-For the record. None of these is used here.
-
-| Size | Download | Experts | RAM for all experts | Same top token as Q8_0 |
-| --- | ---: | ---: | ---: | ---: |
-| UD-IQ4_XS | 94 GB | 55 GiB | ~72 GB | 88.9% |
-| UD-Q4_K_XL | 111 GB | 72 GiB | ~88 GB | 93.1% |
-| UD-Q5_K_XL | 158 GB | 92 GiB | ~108 GB | 94.6% |
-| UD-Q6_K_XL | 169 GB | 102 GiB | ~118 GB | 94.6% |
-| Q8_0 | 188 GB | 120 GiB | ~136 GB | 100% (the reference) |
-
-Upstream says IQ3_S matches the top token of Q8_0 87.7% of the time.
+1. Update the stack source in Dockhand from this repo (compose/README/.env.example).
+2. Set the env panel to the values in `.env.example`:
+   ```dotenv
+   STRATA_IMAGE_TAG=0.2.44-rocm-gfx120x
+   STRATA_FAMILY=nemochonk
+   STRATA_MODEL=IQ2_XXS
+   STRATA_CONTEXT=131072
+   STRATA_KV=int8
+   STRATA_VISION=cpu
+   STRATA_DRAFTING=mtp
+   STRATA_MODEL_PATH=
+   ```
+   Preserve the existing `STRATA_API_KEY`, `STRATA_BIND_ADDRESS`,
+   `STRATA_PUBLISHED_PORT=27182`, `STRATA_RENDER_GID=107`,
+   `STRATA_DATA_PATH=/mnt/puddle/apps/strata`,
+   `STRATA_MODELS_PATH=/mnt/cistern/apps/strata/models`, and `TZ`.
+3. **Stop the old container first** and wait for its memory to release. On
+   2026-12-27 the box had 251 GiB total but only 24 GiB available while Swift
+   held 101.5 GiB:
+   ```sh
+   sudo docker stop strata          # may take up to 120 s
+   free -h
+   sudo docker ps --filter name=strata
+   ```
+4. Deploy the stack in Dockhand. First start downloads IQ2_XXS (~26.21 GiB),
+   DMTP-5 (~1.0 GiB), and Vision (~1.62 GiB) into `/data/Strata-data`, then
+   loads the model into VRAM. `docker ps` shows `starting` until ready; the
+   healthcheck start period is 2 h.
+5. Watch:
+   ```sh
+   sudo docker logs -f strata
+   ```
+   Expected: NemoChonk engine 0.1.96, model download/verify, 100% VRAM
+   residency, DMTP-5 active, `Ready`.
 
 ## Data layout
 
 | Path | Contents |
 | --- | --- |
-| /data/Strata-data | model files, prepared pack |
-| /data/state | presets, tuning, the key |
-| /data/install | run settings, logs |
-| /data/home | new in 0.2.x |
+| `/data/Strata-data` | downloaded NemoChonk model, prepared files, DMTP-5 layer |
+| `/data/state` | presets, tuning, the API key |
+| `/data/install` | run settings, logs |
+| `/data/home` | app home |
+| `/models` | read-only mount of `/mnt/cistern/apps/strata/models`; kept for the Swift rollback pre-seed |
 
-The shards are pre-seeded on the Optane at `/mnt/cistern/apps/strata/models/sc117-swift-IQ3_S`, mounted
-read-only at `/models`, and `STRATA_MODEL_PATH=/models/sc117-swift-IQ3_S` names the folder that holds them
-directly. The picture reader sits in the same folder, so `VISION=on` needs no download. A cold start reads
-83.5 GB from the Optane in about a minute. Runtime speed does not depend on the mount, because the engine
-copies the experts and the n-gram table into RAM at start.
-
-The pre-seed is pinned to Hugging Face revision `3db919a964b1f0ae0d1000ba7be90b3e38b1f7a3`:
-
-```sh
-MODELS=/mnt/cistern/apps/strata/models/sc117-swift-IQ3_S
-REV=3db919a964b1f0ae0d1000ba7be90b3e38b1f7a3
-REPO=https://huggingface.co/SC117/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF/resolve/$REV
-mkdir -p "$MODELS"
-curl -fL -C - --retry 3 -o "$MODELS/Swift-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-00001-of-00002.gguf" \
-  "$REPO/Swift-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-00001-of-00002.gguf"
-curl -fL -C - --retry 3 -o "$MODELS/Swift-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-00002-of-00002.gguf" \
-  "$REPO/Swift-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-00002-of-00002.gguf"
-cp /mnt/cistern/apps/strata/models/mmproj-Swift-Qwen3.8-Flash-Next-BF16.gguf "$MODELS/"
-```
-
-Expected sizes are 44,849,330,016 and 38,699,929,024 bytes. Both SHA-256 values were verified against the
-Hugging Face LFS pointers on 2026-11-22. To download instead of pre-seeding, set `STRATA_MODEL_PATH` empty
-before Deploy; the container then fetches about 89.7 GB into `/data` on first start.
+The old `Strata-data` contents (Swift pack, Swift MTP, 32 GB of conversation
+spill) remain in place after the upgrade. They are not used by NemoChonk and
+can be cleaned up after rollback is no longer needed.
 
 ## Access
 
-The API key is the whole access control. Every /v1 request needs `Authorization: Bearer <key>`. Only
-GET /health is open without it. A key switches the DNS-rebinding host check off entirely, so
-`STRATA_ALLOWED_HOSTS` is gone from this stack.
+The API key is the whole access control. Every `/v1` request needs
+`Authorization: Bearer <key>`. Only `GET /health` is open without it.
 
-The Caddy label `caddy.reverse_proxy.header_up` injects the key for the hostname route, because the web UI
-shares the API's origin and its own /v1 calls would 401 without it. Direct LAN clients on host port 27182
-need the key too. If Hermes is re-enabled, its model config needs the same key in `api_key`, or every
-request gets a 401.
+Caddy injects the key for `https://strata.absurdlab.dev` via the compose
+label. Direct LAN clients on host port 27182 need the key too. Keep the key
+unchanged across the upgrade so Caddy and Hermes do not need a rotation.
 
-Set the key as a plain env var in Dockhand, never the key-icon secret toggle. Secrets do not survive a
-daemon-initiated restart, and this stack is `restart: unless-stopped`.
+Hermes reaches Strata at `http://strata:8080/v1` over the external `proxy`
+network. After the redeploy, update Hermes `config.yaml`:
+
+```yaml
+model:
+  provider: custom
+  base_url: "http://strata:8080/v1"
+  default: "nemochonk-gsq-rco-iq2_xxs"   # confirm exact id from /v1/models
+  context_length: 131072
+  supports_vision: true
+```
+
+Keep the same API key in Hermes. Restart Hermes after editing: `sudo docker
+restart hermes`.
 
 ## Verify
 
 ```sh
-docker ps
-```
-
-`healthy` means the model is loaded. `starting` means it is still downloading or loading.
-
-```sh
-docker logs strata 2>&1 | grep -iE "expert cache|slots|PLE|hipblaslt|pcie|WMMA|fused|matrix"
-```
-
-Read the expert cache fill line and its slot count. Read the PLE/table line. Read the hipBLASLt tuning
-table line, which in 0.2.17 says no gfx1201 table ships. Read the pcie-frac default and the WMMA and fused
-banners.
-
-```sh
-# Health is the one keyless endpoint
+sudo docker ps
 curl -s http://192.168.20.11:27182/health
+# expect model ~ nemochonk-gsq-rco-iq2_xxs, max_context 131072, loaded true
 
-# Models need the key
-curl -s -H "Authorization: Bearer $STRATA_API_KEY" http://192.168.20.11:27182/v1/models
-
-# One snapshot for scripts
-docker exec strata strata monitor --once
-
-# Clean stop, then clean start
-docker stop strata
-docker start strata
+KEY=$(sudo cat /mnt/puddle/apps/strata/state/api-key)
+curl -s -H "Authorization: Bearer $KEY" http://192.168.20.11:27182/v1/models
+sudo docker exec strata strata monitor --once
 ```
 
-A clean start reuses the saved preset and is serving again in about a minute. `docker stop` runs
-`strata launch --stop`, which drains and frees the graphics memory. The 2m grace period covers it.
+Engine and placement:
+
+```sh
+sudo docker logs strata 2>&1 | \
+  grep -iE 'Engine|NemoChonk|IQ2_XXS|VRAM|hybrid|expert|DMTP|draft|context|error|warn' | tail -120
+sudo docker exec strata sh -lc \
+  'ls -1 /opt/strata/components/shapes/nemochonk/engine; strata monitor --once'
+```
+
+Expect `0.1.96-linux-x86_64-hip-rx9070`, 100% VRAM expert placement, and
+DMTP-5 enabled. Host memory should drop sharply from the old 101.5 GiB
+container / 227 GiB host usage:
+
+```sh
+free -h
+sudo docker stats --no-stream strata
+```
+
+Caddy and Hermes:
+
+```sh
+curl -sS https://strata.absurdlab.dev/health
+sudo docker exec hermes hermes config get model --json
+```
 
 ## Benchmark
 
-0.2.17 on this box is unmeasured. Before accepting any upgrade claim, repeat the 0.1.41 baseline with the
-same three prompt lengths and the same repeated-text prompts.
-
-Send one prompt at each of three lengths: 1086, 8451 and 34062 tokens. Read the split line from the engine
-log.
+The old Swift IQ3_S baseline on 2026-12-27 was **68–98 tok/s decode** at
+23K–44K prompts, with typical ~75–87 tok/s. After the switch, run 1K / 8K /
+32K / 60K prompts and read:
 
 ```sh
-docker logs strata 2>&1 | grep "strata serve: prompt"
+sudo docker logs strata 2>&1 | grep 'strata serve: prompt' | tail -20
 ```
 
-The line reads `prompt P tokens = C reused + N read in R ms (X tok/s), G generated in M ms (Y tok/s)`.
-X is prefill and Y is decode. Compare against the table in the Upgrade section. The 1K row there includes
-first-request warm-up.
+The line reports `prompt P tokens = C reused + N read in R ms (X tok/s),
+G generated in M ms (Y tok/s)`. `X` is prefill and `Y` is decode. Target:
+144–174 tok/s short, 139 tok/s at 60K, with no RAM expert spill. Use
+`TUNE=quick` only after a baseline exists.
 
-`TUNE=quick` is the sanctioned tuning path once a baseline exists. `TUNE=quick RETUNE=1` tunes again after
-a model or engine change. The result is kept in the preset.
+## Rollback
 
-## Day-2 and outstanding
+The Swift pre-seed on cistern, old `Strata-data` pack/MTP files, and the old
+`0.2.17-rocm-gfx120x` image remain. Rollback is configuration-only:
 
-- **ComfyUI exclusivity.** This stack and comfyui both want the one GPU. Stop one in Dockhand before
-  starting the other.
-- **Vision toggle.** `VISION=on` uses the card's reader, about 1.4 GiB of VRAM and 0.1 to 0.5 s per picture.
-  `VISION=off` removes image input and frees that VRAM.
-- **Engine bump.** Change `STRATA_IMAGE_TAG` in the env panel, then Deploy. Pin the tag. Do not drift on
-  `latest-rocm-gfx120x`. Check the [release page](https://github.com/Niko1221/Strata/releases/tag/v0.2.17)
-  first.
-- **Route tail skip.** Off by default because it changed answers. `STRATA_SET="STRATA_ROUTE_TAIL_SKIP=7"`
-  turns it back on for faster decode on some cards, at the quality cost upstream now declines by default.
-- **Open hipBLASLt question.** The published Linux rx9070 engine uses hipBLASLt 1.2.0 with no gfx1201
-  tuning table. Upstream measured 0 to 3% for that version, so the old hand-built 1.2.2 table is not being
-  reproduced yet. This is the one open performance question, settled by measurement.
-- **Delete the old IQ3_XXS shards** from the Optane after the 0.2.17 stack is verified. Keep them until
-  then for rollback.
-- **Download instead of pre-seed.** Set `STRATA_MODEL_PATH` empty before Deploy and the container fetches
-  about 89.7 GB into `/data`. The image's 2 hour health window covers it.
-- **Hermes key.** If Hermes is re-enabled, set the same key in its `api_key` field.
+```dotenv
+STRATA_IMAGE_TAG=0.2.17-rocm-gfx120x
+STRATA_FAMILY=swift
+STRATA_MODEL=IQ3_S
+STRATA_CONTEXT=262144
+STRATA_KV=int8
+STRATA_VISION=cpu
+STRATA_DRAFTING=auto
+STRATA_MODEL_PATH=/models/sc117-swift-IQ3_S
+```
+
+Restore the 0.2.17 `compose.yaml` (it had the Swift `MODEL_PATH` default) or
+temporarily set `STRATA_MODEL_PATH` explicitly, then redeploy in Dockhand.
+Restore Hermes to `default: swift-1.5-iq3_s` and `context_length: 262144`;
+restart Hermes. The old `strata-hip:local` image and
+`/mnt/puddle/apps/strata/models-archive/swift-IQ3_XXS` also remain as the
+older rollback tier.
+
+## Day-2 and known risks
+
+- **ComfyUI exclusivity.** This stack and ComfyUI both want the one GPU. Stop
+  one before starting the other.
+- **Known gfx1201 Linux ROCm crash report.** Issue #11502 reports a SIGSEGV
+  in the bundled `libamdhip64.so.7` for 0.1.94 packages on gfx1201; the 0.2.44
+  image ships NemoChonk 0.1.96 with ROCm 7.14.1. If the new container
+  SIGSEGVs before ready, roll back and wait for a fixed package.
+- **TrueNAS 26.0.0-BETA.3.** Do not combine this stack upgrade with an OS
+  upgrade; kernel 6.18 is the known working gfx1201 baseline.
+- **Vision toggle.** `VISION=cpu` uses ~1.6 GiB host RAM and no VRAM. Set
+  `off` if image input is not needed.
+- **Engine bump.** Change `STRATA_IMAGE_TAG` in the env panel, then Deploy.
+  Pin the tag; do not drift on `latest-rocm-gfx120x`.
+- **Route tail skip.** Off by default because it changed answers.
+  `STRATA_SET="STRATA_ROUTE_TAIL_SKIP=7"` opts back in at a quality cost.
+- **Cleanup later.** After the new stack is stable, remove the old
+  `strata-hip:local` image (22.5 GB), the old 0.2.17 image (2.7 GB), the 72 GB
+  `models-archive/swift-IQ3_XXS` directory, and the 32 GB Swift-specific
+  `conversation-spill` files. Keep them until the rollback window closes.

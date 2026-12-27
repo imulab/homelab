@@ -1,11 +1,14 @@
-# Strata 0.2.17 (engine 0.1.63) on the AMD Radeon AI PRO R9700 (RDNA4,
-# gfx1201) over the HIP backend. Published image, no local compile.
+# Strata 0.2.44 on the AMD Radeon AI PRO R9700 (RDNA4, gfx1201) over the HIP
+# backend. Published image, no local compile.
 #
-# WHAT CHANGED FROM THE 0.1.x STACK. 0.2.x replaces the source build with an
-# engine package baked into the image, starts through `strata launch` instead
-# of setup.py plus docker-entrypoint.sh, keeps its files under
-# /data/Strata-data, and REFUSES to serve beyond loopback without an API key.
-# The old Dockerfile is gone. The upgrade checklist is in README section 2.
+# Defaults target Mistral 5 Nano / NemoChonk-Nano-95B-A7B at GSQ-RCO-IQ2_XXS
+# for daily chores: 26.21 GiB, 100% VRAM-resident on the 32 GB card, DMTP-5
+# drafting, 131072 context. The image bundles the model shape engines. The
+# main engine is 0.1.94; the NemoChonk shape engine is 0.1.96.
+#
+# 0.2.x replaces the source build with engine packages baked into the image,
+# starts through `strata launch`, keeps its files under /data/Strata-data, and
+# REFUSES to serve beyond loopback without an API key.
 #
 # MUTUAL EXCLUSION: this stack and comfyui both want the one GPU. Stop one in
 # Dockhand before starting the other. Both publish host :27182 / :8188
@@ -16,7 +19,7 @@
 services:
   strata:
     # Pinned on purpose. `latest-rocm-gfx120x` exists and would drift.
-    image: ghcr.io/niko1221/strata:${STRATA_IMAGE_TAG:-0.2.17-rocm-gfx120x}
+    image: ghcr.io/niko1221/strata:${STRATA_IMAGE_TAG:-0.2.44-rocm-gfx120x}
     container_name: strata
     restart: unless-stopped
     # The engine releases tens of GB of page-locked RAM on SIGTERM, far longer
@@ -61,23 +64,22 @@ services:
       # puddle. On first start 0.2.x moves any old /data/models, /data/packs and
       # /data/mtp into /data/Strata-data. The old /data/config is not read.
       - "${STRATA_DATA_PATH:?STRATA_DATA_PATH must be set}:/data"
-      # Model shards, read-only, from the Optane 900P. The engine copies the
-      # experts and the n-gram table into RAM at start, so this mount decides
-      # cold-start time only, not inference speed. MODEL_PATH must name the
-      # folder that holds the shards directly.
+      # Model shards, read-only, from the Optane 900P. The new NemoChonk model
+      # downloads into /data/Strata-data, so this mount is kept for the Swift
+      # rollback pre-seed and for an optional pre-seed of another model.
       - "${STRATA_MODELS_PATH:?STRATA_MODELS_PATH must be set}:/models:ro"
     environment:
       TZ: ${TZ:-Asia/Shanghai}
-      FAMILY: ${STRATA_FAMILY:-swift}
-      MODEL: ${STRATA_MODEL:-IQ3_S}
-      # 262144 is the model's native trained ceiling, so no rope scaling.
-      CONTEXT: ${STRATA_CONTEXT:-262144}
+      FAMILY: ${STRATA_FAMILY:-nemochonk}
+      MODEL: ${STRATA_MODEL:-IQ2_XXS}
+      # 131072 is the starting window. 64K is the measured release context;
+      # 262144 should be validated locally before moving Hermes up.
+      CONTEXT: ${STRATA_CONTEXT:-131072}
       KV: ${STRATA_KV:-int8}
-      # on | off | gpu | cpu. From 24 GB of VRAM the card's reader is used
-      # (about 1.4 GiB of VRAM, 0.1 to 0.5 s per picture) instead of the CPU
-      # reader (seconds per picture, no VRAM). Vision is kept for OCR and for
-      # indexing the NAS video vault.
-      VISION: ${STRATA_VISION:-on}
+      # on | off | gpu | cpu. Keep the CPU reader on the 32 GB card: it uses
+      # no VRAM, so the whole IQ2_XXS model stays resident. Set off if image
+      # input is not used.
+      VISION: ${STRATA_VISION:-cpu}
       # RESTRICTION, NOT A CONVENIENCE. 0.2.x refuses a non-loopback bind
       # without a key, and every /v1 request must carry
       # `Authorization: Bearer <key>`. Only GET /health is open. A key also
@@ -86,13 +88,13 @@ services:
       # key-icon secret toggle: secrets do not survive a daemon-initiated
       # restart and this stack is restart: unless-stopped.
       API_KEY: ${STRATA_API_KEY:?STRATA_API_KEY must be set - see .env.example}
-      # In-container path to the shards folder. The default is the Optane
-      # pre-seed of the abliterated (uncensored) Swift 1.5 build. Set
-      # STRATA_MODEL_PATH to empty to let the container download the model
-      # instead (~84 GB into /data on first start).
-      MODEL_PATH: ${STRATA_MODEL_PATH:-/models/sc117-swift-IQ3_S}
-      # auto | mtp | dflash2 | off. `auto` takes what the model ships with.
-      DRAFTING: ${STRATA_DRAFTING:-auto}
+      # Empty means download into /data/Strata-data. Do NOT default this to
+      # the Swift pre-seed path: it would silently override FAMILY/MODEL and
+      # serve Swift instead of NemoChonk.
+      MODEL_PATH: ${STRATA_MODEL_PATH:-}
+      # auto | mtp | dflash2 | off. `mtp` forces the NemoChonk DMTP-5 shard
+      # to download on first start; `auto` never downloads a drafter.
+      DRAFTING: ${STRATA_DRAFTING:-mtp}
       # Advanced engine settings, space separated, same as `strata launch --set`.
       # Example: "prefill=32768 STRATA_HIP_QUEUE_PRIME=1".
       STRATA_SET: ${STRATA_SET:-}
