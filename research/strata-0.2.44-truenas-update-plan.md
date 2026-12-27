@@ -2,14 +2,14 @@
 
 > Compiled 2026-12-27 from a live read-only SSH inspection of `imulab@192.168.20.11`, the Dockhand stack at `/mnt/.ix-apps/app_mounts/dockhand/data/stacks/Home Lab/strata/`, and Strata v0.2.44 docs. Target: upgrade the running **0.2.17 / engine 0.1.63 / Swift 1.5 IQ3_S** stack to **0.2.44 / NemoChonk IQ2_XXS** for daily chores, with a tested rollback to the current Swift stack.
 
-**Preflight status (2026-12-27):** automated preflight is done. `ghcr.io/niko1221/strata:0.2.44-rocm-gfx120x` is pulled on the TrueNAS box (digest `sha256:cac4d1f20af63aca2fe333fffe33a0aaf78a425554ff4e1dc91c14c717507014`), and the image was inspected: main engine 0.1.94, NemoChonk shape engine **0.1.96** for `gfx1200/gfx1201` (`rocm7.14.1`). The running `strata` container is still 0.2.17 / Swift 1.5 IQ3_S; no container was stopped or recreated. The homelab config in this repo is updated for 0.2.44 / NemoChonk IQ2_XXS and pushed to `main`. **Pending:** manual Dockhand redeploy by the operator.
+**Preflight status (2026-12-27):** automated preflight is done. `ghcr.io/niko1221/strata:0.2.44-rocm-gfx120x` is pulled on the TrueNAS box (digest `sha256:cac4d1f20af63aca2fe333fffe33a0aaf78a425554ff4e1dc91c14c717507014`), and the image was inspected: main engine 0.1.94, NemoChonk shape engine **0.1.96** for `gfx1200/gfx1201` (`rocm7.14.1`). The NemoChonk IQ2_XXS model, DMTP-5, Vision and tokenizer are pre-seeded on the Optane at `/mnt/cistern/apps/strata/models/nemochonk-iq2_xxs` and SHA-256 verified against the pinned upstream sizes/hashes. The running `strata` container is still 0.2.17 / Swift 1.5 IQ3_S; no container was stopped or recreated. The homelab config in this repo is updated for 0.2.44 / NemoChonk IQ2_XXS and pushed to `main`. **Pending:** manual Dockhand redeploy by the operator.
 
 ## TL;DR
 
 - **Current:** `strata` is healthy on `ghcr.io/niko1221/strata:0.2.17-rocm-gfx120x` (engine 0.1.63), serving abliterated **Swift 1.5 IQ3_S** at **262144** context on the R9700, with `VISION=cpu`, `KV=int8`, `batch 4`, MTP drafting, and a mandatory API key. Observed decode is roughly **68–98 tok/s** (typical ~75–87), below the 100+ target.
 - **Target:** `0.2.44-rocm-gfx120x` plus **Mistral 5 Nano / NemoChonk-Nano-95B-A7B, `GSQ-RCO-IQ2_XXS`** — 26.21 GiB, 100% VRAM-resident on the 32 GB card, 95.8% base quality, R9700-measured **144–174 tok/s short / 139 tok/s at 60K**, **153–196 tok/s drafted**, prompt reading **3,117 tok/s**.
-- **Biggest configuration traps:** the current compose hard-defaults `MODEL_PATH` to `/models/sc117-swift-IQ3_S`; `STRATA_MODEL_PATH` is absent from `.env.dockhand`; `STRATA_DRAFTING=auto` will **not download** the NemoChonk DMTP-5 drafter; and Hermes is pinned to `swift-1.5-iq3_s` at `context_length: 262144`.
-- **Memory/disk:** host has 251 GiB RAM but only **24 GiB available** while Swift is loaded; stop the old container first and wait for memory release. Puddle has 37.1T free; cistern has 95.4G free. New download is ~29 GB (IQ2_XXS + DMTP-5 + Vision) into `/data/Strata-data` on puddle.
+- **Biggest configuration traps:** the old compose hard-defaults `MODEL_PATH` to `/models/sc117-swift-IQ3_S`; `STRATA_MODEL_PATH` was absent from `.env.dockhand`; `STRATA_KV=int8` is a Qwen format and is ignored by NemoChonk; `STRATA_DRAFTING=auto` never downloads the DMTP-5 shard; and Hermes is pinned to `swift-1.5-iq3_s` at `context_length: 262144`. The repo config now sets `MODEL_PATH=/models/nemochonk-iq2_xxs`, `STRATA_KV=bf16`, `STRATA_DRAFTING=mtp`.
+- **Memory/disk:** host has 251 GiB RAM but only **24 GiB available** while Swift is loaded; stop the old container first and wait for memory release. Puddle has 37.1T free; cistern now has **67G free** after the ~29 GB NemoChonk pre-seed (IQ2_XXS + DMTP-5 + Vision + tokenizer).
 - **Decision needed before cutover:** current model is **abliterated**; the recommended NemoChonk IQ2_XXS is the official (non-abliterated) model. If uncensored behavior is required, use the CHiPS-Abliterated NemoChonk `.strata` builds and re-evaluate speed, or keep Swift.
 
 ## Current environment — verified
@@ -30,7 +30,7 @@
 | Port | `192.168.20.11:27182 -> 8080`; Caddy `strata.absurdlab.dev` |
 | API key | present, unchanged; `/data/state/api-key` and Dockhand env contain it |
 | Container memory | **101.5 GiB** (`docker stats`); host `MemAvailable` 24 GiB |
-| Storage | `puddle/apps/strata` 112G used / 37.1T avail; `cistern/apps/strata/models` 158G used / **95.4G avail** |
+| Storage | `puddle/apps/strata` 112G used / 37.1T avail; `cistern/apps/strata/models` 158G used / 95.4G avail at inspection, **67G free after the NemoChonk pre-seed** |
 | `Strata-data` | `packs` 2.9G; `mtp` 6.5G; `conversation-spill` **32G / 23 files** |
 | Archives | `models-archive/swift-IQ3_XXS` 72G; old `strata-hip:local` image 22.5G |
 | Docker root | `/mnt/puddle/ix-apps/docker` 43G used; 54G of images reclaimable |
@@ -63,17 +63,26 @@ Recent requests on Swift IQ3_S (2026-12-27):
 | Model | `IQ2_XXS` (`GSQ-RCO-IQ2_XXS`, 26.21 GiB, 95.8% base quality) |
 | Model ID expected | `nemochonk-gsq-rco-iq2_xxs` (verify from `/v1/models`) |
 | Context | **131072** first (64K is the measured release context; 262K is unmeasured) |
-| KV | `int8` (keep) |
+| KV | `bf16` (NemoChonk takes `bf16`, `q8_0` or `q4_0`; old `int8` is Qwen-only and ignored) |
 | Vision | `cpu` (keep; no VRAM cost; ~1.6 GiB RAM if loaded) |
-| Drafting | **`mtp` for first start** so DMTP-5 is downloaded; after it is installed, `auto` or `mtp` both work |
-| Model path | unset/empty so the container downloads into `/data/Strata-data` |
+| Drafting | **`mtp`** to use the pre-seeded DMTP-5 shard |
+| Model path | `/models/nemochonk-iq2_xxs` (read-only pre-seed on cistern) |
 | Data | `/mnt/puddle/apps/strata` (37.1T free) |
-| Models mount | `/mnt/cistern/apps/strata/models:/models:ro` (kept for rollback) |
+| Models mount | `/mnt/cistern/apps/strata/models:/models:ro` (NemoChonk pre-seed + Swift rollback) |
 | API key | unchanged |
 | Memory expectation | host usage drops sharply from ~101 GiB container / 227 GiB host to a few GiB host + ~26 GiB VRAM; verify |
 | Speed expectation | **144–174 tok/s short, 139 @ 60K, 153–196 drafted**, prompt ~3.1K tok/s |
 
-Download size: IQ2_XXS ~26.21 GiB + DMTP-5 ~1.0 GiB + Vision ~1.62 GiB ≈ **29 GB** into `/data/Strata-data`. Puddle has 37.1T free.
+Pre-seed layout on `/mnt/cistern/apps/strata/models/nemochonk-iq2_xxs/` (all SHA-256 verified):
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ2_XXS.gguf` | 28,141,301,344 | `b989bc6f1353aae89e4678e8c46031fb3d699c4a245674e8d875a4c1f46b7906` |
+| `NemoChonk-Nano-95B-A7B-Vision.strata` | 1,742,110,720 | `61441ddcea8bba6e78495407f3e85ce6b2d04b9c15a16012b664d32c4b7259bf` |
+| `NemoChonk-Nano-95B-A7B-DMTP5.strata` | 1,075,544,064 | `af6e03223b72cf7533fee38bd378751f35c94bb081b6051ea75d68ab227aa86a` |
+| `tokenizer/` | 8 files | matches `nemochonk_family.TOKENIZER_FILES` |
+
+Strata 0.2.44's plan mode validated the folder: model detected as `GSQ-RCO-IQ2_XXS` (`nemochonk-gsq-rco-iq2_xxs`), tokenizer detected, DMTP5 and Vision companions detected, and "Nothing to download: your model files are used where they are."
 
 ## Pre-flight
 
@@ -135,11 +144,12 @@ Update the local source of truth, then sync the same `compose.yaml` into the Doc
 @@
 -      MODEL_PATH: ${STRATA_MODEL_PATH:-/models/sc117-swift-IQ3_S}
 -      DRAFTING: ${STRATA_DRAFTING:-auto}
-+      # Empty means download into /data/Strata-data. Do NOT keep the old
-+      # Swift default here: it would silently reuse the old model.
-+      MODEL_PATH: ${STRATA_MODEL_PATH:-}
-+      # `mtp` forces the NemoChonk DMTP-5 shard to download on first start;
-+      # `auto` never downloads a drafter.
++      # Optane pre-seed of NemoChonk IQ2_XXS, read-only at /models. Keep this
++      # pointed at the NemoChonk folder: a Swift path would silently override
++      # FAMILY/MODEL and serve Swift instead.
++      MODEL_PATH: ${STRATA_MODEL_PATH:-/models/nemochonk-iq2_xxs}
++      # `mtp` uses the pre-seeded NemoChonk DMTP-5 shard; `auto` never
++      # downloads a drafter.
 +      DRAFTING: ${STRATA_DRAFTING:-mtp}
 ```
 
@@ -154,12 +164,13 @@ STRATA_IMAGE_TAG=0.2.44-rocm-gfx120x
 STRATA_FAMILY=nemochonk
 STRATA_MODEL=IQ2_XXS
 STRATA_CONTEXT=131072
-STRATA_KV=int8
+STRATA_KV=bf16
 STRATA_VISION=cpu
 STRATA_DRAFTING=mtp
+STRATA_MODEL_PATH=/models/nemochonk-iq2_xxs
 ```
 
-Remove `STRATA_MODEL_PATH` (or leave it empty only after the compose default is fixed to empty). Preserve:
+Preserve:
 
 ```dotenv
 STRATA_API_KEY=<unchanged>
@@ -173,20 +184,20 @@ TZ=Asia/Shanghai
 
 ### Runbook / `.env.example`
 
-Update `truenas/apps/strata/README.md`, `.env.example`, and the comment header to describe 0.2.44 / NemoChonk IQ2_XXS, the download-to-puddle path, the DMTP-5 first-start requirement, and the Swift rollback path.
+Update `truenas/apps/strata/README.md`, `.env.example`, and the comment header to describe 0.2.44 / NemoChonk IQ2_XXS, the pre-seeded cistern path, the DMTP-5 shard, and the Swift rollback path.
 
 ## Rollout
 
-1. Update local repo files and commit them (e.g. `strata: upgrade 0.2.17 to 0.2.44 with NemoChonk IQ2_XXS`).
-2. Copy the new `compose.yaml` plus matching `README.md` / `.env.example` into the Dockhand stack source directory (or edit via Dockhand's stack editor).
+1. Pull the latest config into Dockhand (the repo changes are committed/pushed).
+2. Ensure the Dockhand stack source uses the new `compose.yaml` and set the env panel values above.
 3. In Dockhand, set the env panel values above and click **Deploy / Recreate**.
    - Because the old container is already stopped, this is a start-only operation.
    - Watch the first start:
      ```sh
      sudo docker logs -f strata
      ```
-   - Expected sequence: engine verification → download IQ2_XXS (~26.21 GiB) → download DMTP-5 (~1.0 GiB) → download Vision (~1.62 GiB) if `VISION=cpu` → prepare files → load into VRAM → `Ready`.
-   - The healthcheck start period is 2 h; `starting` is expected during download.
+   - Expected sequence: engine verification → validate the pre-seeded model/companions → load into VRAM → `Ready`. No model download is expected.
+   - The healthcheck start period is 2 h; `starting` is expected during the load.
 4. If the container exits or SIGSEGVs before ready, **stop and roll back** (see below) rather than retrying blindly. Check for the known gfx1201 bundled-ROCm fault ([issue #11502](https://github.com/Niko1221/Strata/issues/11502)).
 
 ## Verification
@@ -241,7 +252,7 @@ Update `truenas/apps/strata/README.md`, `.env.example`, and the comment header t
 
 ## Rollback
 
-The old model shards remain untouched on `cistern`; old `packs`/`mtp` remain under `Strata-data`; the new model downloads into separate files. Rollback is configuration-only:
+The old model shards remain untouched on `cistern`; old `packs`/`mtp` remain under `Strata-data`; the new model is in a separate pre-seed folder. Rollback is configuration-only:
 
 1. Stop/recreate the stack in Dockhand with:
    ```dotenv
@@ -267,7 +278,7 @@ After 1–2 weeks stable on IQ2_XXS:
 - `models-archive/swift-IQ3_XXS` (72 GB) can be removed once rollback is no longer needed.
 - `conversation-spill` (32 GB / 23 files) is Swift-specific; new model uses a different fingerprint, so old spills are dead weight. Archive or delete after confirming no one needs those chats.
 - Old Swift packs/mtp under `Strata-data` can be removed after rollback is closed.
-- Keep the Swift shards on `cistern` until the new stack has passed acceptance; there is enough room (95.4G free, ~29G download).
+- Keep the Swift shards on `cistern` until the new stack has passed acceptance; cistern has 67G free after the pre-seed.
 
 ## Risks and open decisions
 
@@ -276,8 +287,9 @@ After 1–2 weeks stable on IQ2_XXS:
 | **Abliterated vs official** | Current model is SC117 abliterated. IQ2_XXS is official Mistral/NemoChonk. If uncensored behavior is required, evaluate `CHiPS-Ultra`/`CHiPS-Compact` (NemoChonk abliterated `.strata` builds) and expect different speed/memory; or keep Swift. Decide before cutover. |
 | **Known Linux gfx1201 ROCm SIGSEGV** | Issue #11502 reports bundled `libamdhip64.so.7` crashes on gfx1201 for 0.1.94 packages. Verify 0.1.96 startup; if it crashes, roll back and wait for a fixed package. Current 0.2.17 image works on this host. |
 | **Low available RAM before cutover** | Stop old container first and wait for `MemAvailable` to rise; do not start the new container alongside Swift. |
-| **`STRATA_MODEL_PATH` default** | Must change compose default to empty or set an explicit new path; otherwise 0.2.44 will reuse the Swift folder. |
-| **DMTP-5 not downloaded** | `DRAFTING=auto` never downloads; use `DRAFTING=mtp` for first start. |
+| **`STRATA_MODEL_PATH` default** | Repo compose default is now `/models/nemochonk-iq2_xxs`; set the Dockhand env explicitly to the same path. Do not leave the old Swift path. |
+| **DMTP-5 shard** | `DRAFTING=auto` never downloads; `DRAFTING=mtp` uses the pre-seeded shard. |
+| **KV format** | NemoChonk takes `bf16`, `q8_0` or `q4_0`; `int8` is ignored. Config uses `bf16`. |
 | **Context mismatch** | Strata 131072 vs Hermes 262144 would cause Hermes to send oversized requests. Update Hermes context_length. |
 | **Image label vs engine** | `com.strata.engine` on the image is 0.1.94 (main engine); NemoChonk shape engine should be 0.1.96. Verify inside the container rather than trusting the image label alone. |
 | **TrueNAS 26.0.0-BETA.3** | Leave the OS alone during this change; kernel 6.18 is the known working gfx1201 baseline. |

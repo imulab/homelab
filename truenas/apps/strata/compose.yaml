@@ -64,9 +64,8 @@ services:
       # puddle. On first start 0.2.x moves any old /data/models, /data/packs and
       # /data/mtp into /data/Strata-data. The old /data/config is not read.
       - "${STRATA_DATA_PATH:?STRATA_DATA_PATH must be set}:/data"
-      # Model shards, read-only, from the Optane 900P. The new NemoChonk model
-      # downloads into /data/Strata-data, so this mount is kept for the Swift
-      # rollback pre-seed and for an optional pre-seed of another model.
+      # Model shards, read-only, from the Optane 900P. Holds the NemoChonk
+      # IQ2_XXS pre-seed and the Swift rollback pre-seed.
       - "${STRATA_MODELS_PATH:?STRATA_MODELS_PATH must be set}:/models:ro"
     environment:
       TZ: ${TZ:-Asia/Shanghai}
@@ -75,7 +74,9 @@ services:
       # 131072 is the starting window. 64K is the measured release context;
       # 262144 should be validated locally before moving Hermes up.
       CONTEXT: ${STRATA_CONTEXT:-131072}
-      KV: ${STRATA_KV:-int8}
+      # NemoChonk KV formats are bf16, q8_0 or q4_0. `int8` is Qwen-only and
+      # is ignored for NemoChonk. bf16 is the model's default; q8_0 halves it.
+      KV: ${STRATA_KV:-bf16}
       # on | off | gpu | cpu. Keep the CPU reader on the 32 GB card: it uses
       # no VRAM, so the whole IQ2_XXS model stays resident. Set off if image
       # input is not used.
@@ -88,12 +89,12 @@ services:
       # key-icon secret toggle: secrets do not survive a daemon-initiated
       # restart and this stack is restart: unless-stopped.
       API_KEY: ${STRATA_API_KEY:?STRATA_API_KEY must be set - see .env.example}
-      # Empty means download into /data/Strata-data. Do NOT default this to
-      # the Swift pre-seed path: it would silently override FAMILY/MODEL and
-      # serve Swift instead of NemoChonk.
-      MODEL_PATH: ${STRATA_MODEL_PATH:-}
-      # auto | mtp | dflash2 | off. `mtp` forces the NemoChonk DMTP-5 shard
-      # to download on first start; `auto` never downloads a drafter.
+      # Optane pre-seed of NemoChonk IQ2_XXS, read-only at /models. Keep this
+      # pointed at the NemoChonk folder: a Swift path would silently override
+      # FAMILY/MODEL and serve Swift instead.
+      MODEL_PATH: ${STRATA_MODEL_PATH:-/models/nemochonk-iq2_xxs}
+      # auto | mtp | dflash2 | off. `mtp` uses the pre-seeded NemoChonk
+      # DMTP-5 shard; `auto` never downloads a drafter.
       DRAFTING: ${STRATA_DRAFTING:-mtp}
       # Advanced engine settings, space separated, same as `strata launch --set`.
       # Example: "prefill=32768 STRATA_HIP_QUEUE_PRIME=1".
